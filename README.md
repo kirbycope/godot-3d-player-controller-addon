@@ -40,6 +40,8 @@ needs and how to use it.
 
 ## Testing
 
+CI uses Godot 4.8 stable for both the test suite and the web export. Use the same engine for local testing.
+
 The tests run on [GUT](https://github.com/bitwes/Gut) 9.7.1, which is not committed. Clone it once into
 `addons/gut/`:
 

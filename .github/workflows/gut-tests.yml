@@ -1,7 +1,6 @@
 name: GUT Unit Tests
 
-# The addon's scenes are saved by a Godot 4.8 build (nodes carry a unique_id), so the 4.7 container the
-# other addons here test in cannot parse them. This downloads the same Godot the Pages workflow uses.
+# Use the same stable Godot build as the Pages export. The addon's 4.8 scenes cannot be opened in 4.7.
 # The Controls addon the player controller needs is committed at addons/controls; only GUT is fetched.
 
 on:
@@ -13,7 +12,7 @@ on:
       - main
 
 env:
-  GODOT_VERSION: 4.8-dev4
+  GODOT_VERSION: 4.8-stable
 
 jobs:
   gut:

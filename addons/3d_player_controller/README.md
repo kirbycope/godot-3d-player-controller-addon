@@ -346,7 +346,7 @@ Pieces a particular kind of game needs, each a scene or script of its own that n
    requires: `player.tscn` instances its HUD, and the world prompt your props use comes from it.
    Copy the bundled `addons/controls/` folder from this repository into your project's `addons/` folder.
    Keep the folder named `controls`, because the scenes reference that path.
-4. Open your project in **Godot 4.8+**.
+4. Open your project in **Godot 4.8 stable or newer**.
 5. Go to **Project > Project Settings > Plugins** and toggle the **Enable** checkbox next to **3D Player Controller**.
 
 The addon needs no `project.godot` edits. The Steam lobby UI and the `Loading` screen are inside `addons/3d_player_controller/scenes/` and work without GodotSteam installed. The inventory comes with the addon, at `addons/3d_player_controller/inventory/`: the Player's `Inventory` node is its scene.
