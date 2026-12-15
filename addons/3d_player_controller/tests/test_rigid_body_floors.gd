@@ -39,8 +39,9 @@ func test_standing_on_a_rigid_body_takes_none_of_its_speed() -> void:
 	assert_true(player.is_on_floor(), "The Player stands on it")
 	assert_true(player.is_touching_rigid_body(), "and knows it is touching a rigid body")
 	player.update_movement_and_rotation(1.0 / 60.0)
-	assert_eq(player.platform_floor_layers, 0, "so it is no platform and does not carry the Player")
-	assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING, "nor throw them with what it recorded last frame")
+	assert_true(player._rigid_platform_contact(), "A rigid floor is a prop, not a platform")
+	assert_eq(player.platform_floor_layers, 0xFFFFFFFF, "The filter only applies during the move")
+	assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_ADD_VELOCITY)
 
 
 func test_walking_into_a_ball_takes_none_of_its_spin() -> void:
@@ -63,8 +64,9 @@ func test_walking_into_a_ball_takes_none_of_its_spin() -> void:
 		if player.is_touching_rigid_body():
 			touched = true
 			player.update_movement_and_rotation(1.0 / 60.0) # The move after the contact is the one that decides.
-			assert_eq(player.platform_floor_layers, 0, "A ball walked into is a wall, not a floor, and still no platform")
-			assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_DO_NOTHING)
+			assert_false(player._rigid_platform_contact(), "A ball beside the Player is not the floor")
+			assert_eq(player.platform_floor_layers, 0xFFFFFFFF)
+			assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_ADD_VELOCITY)
 			break
 	Input.action_release(&"move_up")
 	assert_true(touched, "The Player walks into the ball")
@@ -76,3 +78,38 @@ func test_standing_on_the_ground_keeps_what_platforms_give() -> void:
 	player.update_movement_and_rotation(1.0 / 60.0)
 	assert_eq(player.platform_floor_layers, 0xFFFFFFFF, "Anything else still can, so a moving platform carries the Player")
 	assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_ADD_VELOCITY, "and off it")
+
+
+func test_project_platform_policy_survives_moves_on_floor_and_prop() -> void:
+	await _stand_on(StaticBody3D.new())
+	player.platform_floor_layers = 0
+	player.platform_wall_layers = 1 << 4
+	player.platform_on_leave = CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY
+	await wait_physics_frames(3)
+	assert_eq(player.platform_floor_layers, 0)
+	assert_eq(player.platform_wall_layers, 1 << 4)
+	assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY)
+
+	player.global_position.x = 30.0
+	var prop := RigidBody3D.new()
+	prop.freeze = true
+	prop.position.x = player.global_position.x
+	_floor(prop)
+	await wait_physics_frames(5)
+	assert_true(player._rigid_platform_contact())
+	assert_eq(player.platform_floor_layers, 0)
+	assert_eq(player.platform_wall_layers, 1 << 4)
+	assert_eq(player.platform_on_leave, CharacterBody3D.PLATFORM_ON_LEAVE_ADD_UPWARD_VELOCITY)
+
+
+func test_conveyor_carries_only_when_its_layer_is_enabled() -> void:
+	var belt := StaticBody3D.new()
+	belt.constant_linear_velocity = Vector3(2.0, 0.0, 0.0)
+	await _stand_on(belt)
+	var carried_from: float = player.position.x
+	await wait_physics_frames(8)
+	assert_gt(player.position.x - carried_from, 0.1, "The original moving-floor behavior still works")
+	player.platform_floor_layers = 0
+	var stopped_at: float = player.position.x
+	await wait_physics_frames(8)
+	assert_almost_eq(player.position.x, stopped_at, 0.02, "A project can disable platform inheritance")

@@ -17,7 +17,7 @@ Organized state machine architecture separating primary lower-body locomotion st
 - **Standing / Walking / Running**: Smooth acceleration, deceleration, and camera-relative motion.
 - **Sprinting**: High-speed locomotion linked to stamina consumption.
 - **Jumping & Falling**: Air control, coyote time, and smooth landing blending.
-- **Crouching & Sliding**: Crouch walking and momentum-based sprinting slides. Crouch at a sprint slides only out of the unarmed run (StandingLocomotion is the one node with an edge into RunningSlide), so with a weapon out or in the boxing stance it does nothing; the slide stands up when the clip hands back, falls when the ground goes, and gives up after `Sliding.TIMEOUT` (3 s) should the clip never arrive, so the half-height capsule cannot stick.
+- **Crouching & Sliding**: Crouch walking and momentum-based sprinting slides. Crouch at a sprint slides only out of the unarmed run (StandingLocomotion is the one node with an edge into RunningSlide), so with a weapon out or in the boxing stance it does nothing; the slide stands up when the clip hands back, falls when the ground goes, and uses `Sliding.TIMEOUT` (3 s) if the clip never arrives. The capsule only rises when there is room overhead; when there is room to crouch but not stand, the slide ends in a crouch.
 - **Dodging**: with `enable_dodge` on, or a control scheme that `rolls` (Dark Souls), a tap of Sprint dive rolls (a backstep when still), Sprint in the air dives forward, with invulnerability frames and a stamina cost; see section 14.
 - **Climbing**: Raycast-assisted wall detection, ledge hopping, and wall climbing. A hop up, left or right is Breath of the Wild's climbing jump and takes `Climbing.hop_stamina_cost` (15) of stamina at once; the hop that pays the last of it still goes and leaves the Player exhausted, and leaping back off the wall is free. Walls become slippery during rain (BotW style): the climber periodically slides down, sprint climbing is blocked, and the climb animation slows (tunable via the `Rain Slipping` export group).
 - **Hanging & Shimmy**: Braced and free-hang wall gripping with directional shimmy.
@@ -343,14 +343,10 @@ Pieces a particular kind of game needs, each a scene or script of its own that n
    └── ...
    ```
 3. Add the [Controls addon](https://github.com/kirbycope/godot-controls) at `addons/controls/`, which this addon
-   requires: `player.tscn` instances its HUD, and the world prompt your props use comes from it. As a submodule:
-
-   ```powershell
-   git submodule add https://github.com/kirbycope/godot-controls.git addons/controls
-   ```
-
-   The folder has to be `addons/controls` whatever you call the checkout, because the scenes reference it by path.
-4. Open your project in **Godot 4.8+**.
+   requires: `player.tscn` instances its HUD, and the world prompt your props use comes from it.
+   Copy the bundled `addons/controls/` folder from this repository into your project's `addons/` folder.
+   Keep the folder named `controls`, because the scenes reference that path.
+4. Open your project in **Godot 4.8 stable or newer**.
 5. Go to **Project > Project Settings > Plugins** and toggle the **Enable** checkbox next to **3D Player Controller**.
 
 The addon needs no `project.godot` edits. The Steam lobby UI and the `Loading` screen are inside `addons/3d_player_controller/scenes/` and work without GodotSteam installed. The inventory comes with the addon, at `addons/3d_player_controller/inventory/`: the Player's `Inventory` node is its scene.
@@ -358,7 +354,8 @@ The addon needs no `project.godot` edits. The Steam lobby UI and the `Loading` s
 ### Option 2: Download Release Zip
 
 1. Download `3d_player_controller-vX.Y.Z.zip` from the [Releases](https://github.com/kirbycope/godot-3d-player-controller-addon/releases) page.
-2. Extract the `3d_player_controller` folder directly into your project's `addons/` directory.
+2. Extract the ZIP into your project root (next to `project.godot`). It installs both
+   `addons/3d_player_controller/` and its required `addons/controls/` dependency.
 
 ---
 

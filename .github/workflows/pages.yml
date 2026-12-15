@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GODOT_VERSION: 4.8-dev4
+  GODOT_VERSION: 4.8-stable
 
 jobs:
   build:

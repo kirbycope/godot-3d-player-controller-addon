@@ -453,6 +453,8 @@ var drawn_weapon_group: String = "" ## Locomotion group whose draw animation alr
 var last_fall_speed: float = 0.0 ## The downward vertical fall speed right before movement update.
 var initial_collision_shape_height: float
 var initial_collision_shape_position: Vector3
+var _standing_clearance_shape: CapsuleShape3D
+var _restore_capsule_when_clear: bool = false
 var orientation: Transform3D = Transform3D()
 var smoothed_motion: Vector2 = Vector2.ZERO
 var _updrafts: Array[Area3D] = [] ## Updraft and Thermal areas UpdraftDetection is inside, from its area signals.
@@ -568,6 +570,7 @@ var display_name: String = "": ## The name over the head (the Steam persona); re
 			steam_persona_name.visible = not value.is_empty()
 
 var current_water_area: Area3D = null
+var _water_areas: Array[Area3D] = []
 
 
 ## Spawned players are named by their peer id (see [PlayerSpawner]); that peer owns this copy.
@@ -701,6 +704,8 @@ func _physics_process(delta: float) -> void:
 	# A frozen clock (a menu holding Engine.time_scale at zero) moves nothing, and root motion is divided by delta
 	if delta <= 0.0:
 		return
+	if _restore_capsule_when_clear and not is_ragdolling and not is_riding:
+		restore_standing_capsule()
 	# A shove dies away whatever the Player is doing, so one taken on the glider is not saved for the landing
 	knockback_velocity = knockback_velocity.move_toward(Vector3.ZERO, knockback_damping * delta)
 	# Track which weapon group has finished its draw so re-entering it skips the redraw.
@@ -1265,11 +1270,28 @@ func _on_attack_sequence_timer_timeout() -> void:
 	attack_sequence = 0
 
 
-## True when the last move touched a [RigidBody3D] (a ball, a crate, a snowball) as floor or as wall. Godot takes
-## platform velocity from either, so a ball the Player is only walking into counts too.
+## True when the last move touched a [RigidBody3D], including one beside the Player.
 func is_touching_rigid_body() -> bool:
 	for i: int in get_slide_collision_count():
 		if get_slide_collision(i).get_collider() is RigidBody3D:
+			return true
+	return false
+
+
+## A wall prop is not the supporting platform when we're standing on a floor.
+func _rigid_platform_contact() -> bool:
+	if not is_on_floor() and not is_on_wall():
+		return false
+	var floor_angle_limit: float = floor_max_angle + 0.01
+	for i: int in get_slide_collision_count():
+		var collision: KinematicCollision3D = get_slide_collision(i)
+		if not collision.get_collider() is RigidBody3D:
+			continue
+		var normal: Vector3 = collision.get_normal()
+		if is_on_floor():
+			if normal.angle_to(up_direction) <= floor_angle_limit:
+				return true
+		elif motion_mode == MOTION_MODE_FLOATING or (normal.angle_to(up_direction) > floor_angle_limit and normal.angle_to(-up_direction) > floor_angle_limit):
 			return true
 	return false
 
@@ -1286,11 +1308,20 @@ func update_movement_and_rotation(delta: float) -> void:
 	# speed of its surface, nor throw them with it on parting: a snowball the Player walked into, whose back
 	# comes up as it rolls away, handed over 1.4 m/s upward and launched the Player a metre and a half into the
 	# air. Moving platforms (AnimatableBody3D) still carry the Player as they always have.
-	var on_prop: bool = is_touching_rigid_body()
-	platform_floor_layers = 0 if on_prop else 0xFFFFFFFF
-	# Both: the velocity a leave adds is the one recorded last frame, before the layers were cleared.
-	platform_on_leave = PLATFORM_ON_LEAVE_DO_NOTHING if on_prop else PLATFORM_ON_LEAVE_ADD_VELOCITY
-	move_and_slide()
+	if _rigid_platform_contact():
+		# Only suppress inheritance for this move. The scene's platform policy still applies on a real lift.
+		var floor_layers: int = platform_floor_layers
+		var wall_layers: int = platform_wall_layers
+		var on_leave: PlatformOnLeave = platform_on_leave
+		platform_floor_layers = 0
+		platform_wall_layers = 0
+		platform_on_leave = PLATFORM_ON_LEAVE_DO_NOTHING
+		move_and_slide()
+		platform_floor_layers = floor_layers
+		platform_wall_layers = wall_layers
+		platform_on_leave = on_leave
+	else:
+		move_and_slide()
 
 	for i: int in get_slide_collision_count():
 		var c: KinematicCollision3D = get_slide_collision(i)
@@ -1343,7 +1374,10 @@ func update_movement_and_rotation(delta: float) -> void:
 func enter_water(water_area: Area3D = null) -> void:
 	if not is_multiplayer_authority():
 		return
-	current_water_area = water_area
+	if is_instance_valid(water_area):
+		if not _water_areas.has(water_area):
+			_water_areas.append(water_area)
+		current_water_area = water_area
 	if not is_swimming and not is_riding and not is_ragdolling:
 		if state_machine:
 			state_machine.travel(current_state, NodeStateMachine.States.SWIMMING)
@@ -1353,12 +1387,28 @@ func enter_water(water_area: Area3D = null) -> void:
 func exit_water(water_area: Area3D = null) -> void:
 	if not is_multiplayer_authority():
 		return
-	if water_area == null or water_area == current_water_area:
-		current_water_area = null
-		if is_swimming:
-			is_swimming = false
-			if state_machine:
-				state_machine.travel(NodeStateMachine.States.SWIMMING, NodeStateMachine.States.STANDING if is_on_floor() else NodeStateMachine.States.FALLING)
+	if water_area == null:
+		_water_areas.clear()
+	elif water_area != current_water_area:
+		_water_areas.erase(water_area)
+		return
+	else:
+		_water_areas.erase(water_area)
+	_reselect_water_area()
+
+
+func _reselect_water_area() -> void:
+	current_water_area = null
+	while not _water_areas.is_empty():
+		var candidate: Area3D = _water_areas.back()
+		if is_instance_valid(candidate) and candidate.is_inside_tree():
+			current_water_area = candidate
+			return
+		_water_areas.pop_back()
+	if is_swimming:
+		is_swimming = false
+		if state_machine:
+			state_machine.travel(NodeStateMachine.States.SWIMMING, NodeStateMachine.States.STANDING if is_on_floor() else NodeStateMachine.States.FALLING)
 
 
 ## Update volume on all SFX footstep AudioStreamPlayer3D nodes under player.
@@ -1588,19 +1638,63 @@ func warp_to(target: Transform3D) -> void:
 	up_direction = target.basis.y.normalized()
 	orientation = Transform3D(target.basis, Vector3.ZERO)
 	player_model.transform = initial_player_model_transform
-	collision_shape.transform = initial_collision_shape_transform
+	if not is_crouching and not is_sliding:
+		restore_standing_capsule()
 	# A wall state has no gravity and no wall to hold once teleported, so it ends here; the ground decides the rest
 	if state_machine and current_state in [NodeStateMachine.States.CLIMBING, NodeStateMachine.States.HANGING]:
 		state_machine.travel(current_state, NodeStateMachine.States.FALLING)
-	if current_water_area:
+	if is_instance_valid(current_water_area) or not _water_areas.is_empty():
 		_leave_water_if_out.call_deferred()
 
 
-## After a warp: the water area reports its overlaps on the physics step, so this waits for one.
+## After a warp, recheck every tracked area once the physics server has updated its overlaps.
 func _leave_water_if_out() -> void:
 	await get_tree().physics_frame
-	if is_instance_valid(current_water_area) and not current_water_area.overlaps_body(self):
-		exit_water(current_water_area)
+	await get_tree().physics_frame
+	if not is_inside_tree():
+		return
+	for i: int in range(_water_areas.size() - 1, -1, -1):
+		var area: Area3D = _water_areas[i]
+		if not is_instance_valid(area) or not area.overlaps_body(self):
+			_water_areas.remove_at(i)
+	if not is_instance_valid(current_water_area) or not current_water_area.overlaps_body(self):
+		_reselect_water_area()
+
+
+## Test the target capsule without changing the live shape or touching its floor contact.
+func has_capsule_clearance(height: float, at: Transform3D) -> bool:
+	var capsule: CapsuleShape3D = collision_shape.shape as CapsuleShape3D
+	if height <= capsule.height or not is_inside_tree():
+		return true
+	if _standing_clearance_shape == null:
+		_standing_clearance_shape = CapsuleShape3D.new()
+	var inset: float = maxf(safe_margin, 0.002)
+	_standing_clearance_shape.radius = maxf(capsule.radius - inset, inset)
+	_standing_clearance_shape.height = height - inset * 2.0
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _standing_clearance_shape
+	query.transform = global_transform * at
+	query.collision_mask = collision_mask
+	query.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+
+func can_stand() -> bool:
+	return has_capsule_clearance(initial_collision_shape_height, initial_collision_shape_transform)
+
+
+## Forced exits (falling, swimming, death) must still be able to leave a low stance.
+func restore_standing_capsule() -> void:
+	_restore_capsule_when_clear = not can_stand()
+	if not _restore_capsule_when_clear:
+		collision_shape.shape.height = initial_collision_shape_height
+		collision_shape.transform = initial_collision_shape_transform
+
+
+func set_low_capsule(height: float) -> void:
+	_restore_capsule_when_clear = false
+	collision_shape.shape.height = height
+	collision_shape.position = Vector3(0, collision_shape.shape.height * 0.5, 0)
 
 
 var movement_scale: float = 1.0 ## Fraction of normal movement speed; [method slow] lowers it for a while.

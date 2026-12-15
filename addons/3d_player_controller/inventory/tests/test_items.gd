@@ -464,7 +464,9 @@ func test_a_taken_weapon_leaves_no_collider_behind_and_a_copy_of_it_is_whole() -
 	var body: AnimatableBody3D = AnimatableBody3D.new()
 	body.name = "WeaponBody"
 	var blade: CollisionShape3D = CollisionShape3D.new()
-	blade.shape = BoxShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.25, 0.75, 0.15)
+	blade.shape = box
 	body.add_child(blade)
 	axe.add_child(body)
 	assert_true(axe.equip(player), "The Player picks the axe up")
@@ -473,6 +475,7 @@ func test_a_taken_weapon_leaves_no_collider_behind_and_a_copy_of_it_is_whole() -
 	assert_true(blade.disabled, "The blade of the spent pickup no longer collides")
 	var copy: Equipment = Inventory.pickup_from(String(axe.get_path()), root)
 	var copied: CollisionShape3D = copy.get_node("WeaponBody").get_child(0) as CollisionShape3D
+	assert_eq((copied.shape as BoxShape3D).size, box.size, "The generated child retains its collision shape")
 	assert_false(copied.disabled, "while a copy of it can be walked over and swung again")
 	copy.free()
 

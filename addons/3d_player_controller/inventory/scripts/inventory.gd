@@ -608,13 +608,12 @@ func equip_pickup(pickup: Equipment) -> Equipment:
 	attachment.bone_name = pickup.bone_attachment_bone_name
 	player.skeleton.add_child(attachment)
 
-	var copy: Equipment = pickup.duplicate() as Equipment
+	var copy: Equipment = _duplicate_pickup(pickup)
 	copy.player = player
 	# A node added at runtime keeps the engine's default authority, the server's, whatever it hangs under; a piece
 	# on a client's own skeleton has to answer to that client, or its own _ready takes it for a puppet's.
 	attachment.set_multiplayer_authority(player.get_multiplayer_authority())
 	copy.set_multiplayer_authority(player.get_multiplayer_authority())
-	copy.scene_file_path = pickup.scene_file_path # so the inventory can save and drop it as its scene
 	# Where a peer finds the same piece when it has no scene of its own: the world pickup it first came from, by path,
 	# since a model file alone carries no script. A drop is a copy of that pickup and names it again rather than
 	# itself, so the drop can go once it is taken.
@@ -835,6 +834,18 @@ static func has_own_scene(item: Equipment) -> bool:
 	return item != null and (item.scene_file_path.ends_with(".tscn") or item.scene_file_path.ends_with(".scn"))
 
 
+## Imported model pickups can have children added at runtime. Godot 4.8's scene-instanced
+## duplication matches children by name, which can miss generated names in those additions.
+static func _duplicate_pickup(source: Equipment) -> Equipment:
+	var copy: Equipment
+	if not source.scene_file_path.is_empty() and not has_own_scene(source):
+		copy = source.duplicate(Node.DUPLICATE_SIGNALS | Node.DUPLICATE_GROUPS | Node.DUPLICATE_SCRIPTS) as Equipment
+	else:
+		copy = source.duplicate() as Equipment
+	copy.scene_file_path = source.scene_file_path
+	return copy
+
+
 ## A fresh pickup for [param origin] ([method origin_of]): a copy of the world pickup at that path, looked up from
 ## [param from] (any node in the tree), or an instance of that scene. Null when neither is there or the scene is no
 ## [Equipment] (a bare model file, whose instance is freed). A copy of a spent pickup is made whole again, so it
@@ -844,7 +855,7 @@ static func pickup_from(origin: String, from: Node) -> Equipment:
 		var source: Equipment = from.get_node_or_null(origin) as Equipment
 		if source == null:
 			return null
-		var pickup: Equipment = source.duplicate() as Equipment
+		var pickup: Equipment = _duplicate_pickup(source)
 		pickup.equipment_instance = null
 		pickup.visible = true
 		var detection: Area3D = pickup.get_node_or_null("PlayerDetection") as Area3D
