@@ -74,6 +74,83 @@ func test_exit_one_water_volume_stays_swimming_in_the_other() -> void:
 	assert_false(player.is_swimming)
 
 
+func test_shallow_overlap_does_not_cancel_deep_water_in_either_entry_order() -> void:
+	var deep: Area3D = _water(3.0)
+	var shallow: Area3D = _water(5.0)
+	shallow.position.y = -0.8
+	for start_x: float in [2.0, 6.0]:
+		player.position.x = start_x
+		await wait_physics_frames(6)
+		assert_true(player.is_swimming)
+		player.position.x = 4.0
+		await wait_physics_frames(6)
+		assert_true(deep.overlaps_body(player) and shallow.overlaps_body(player))
+		assert_eq(player.current_water_area, deep)
+		assert_true(player.is_swimming)
+		player.position.x = 2.0
+		await wait_physics_frames(14)
+		assert_eq(player.current_water_area, deep)
+		assert_true(player.is_swimming)
+		assert_eq(player.current_state, States.SWIMMING)
+		player.position.x = -1.0
+		await wait_physics_frames(12)
+
+
+func test_exhaustion_returns_to_a_shore_at_the_world_origin() -> void:
+	var pool: Area3D = _water(4.0)
+	player.enable_stamina = true
+	player.position.x = 4.0
+	await wait_physics_frames(5)
+	assert_true(player.is_swimming)
+	player.last_safe_shore_position = Vector3.ZERO
+	assert_true(player.stamina.spend(player.stamina.max_value))
+	await wait_physics_frames(8)
+	assert_false(pool.overlaps_body(player))
+	assert_false(player.is_swimming)
+	assert_almost_eq(player.position, Vector3.ZERO, Vector3.ONE * 0.02)
+
+
+func test_exhaustion_before_any_dry_ground_uses_the_checkpoint() -> void:
+	var pool: Area3D = _water(4.0)
+	player.enable_stamina = true
+	player.position.x = 4.0
+	await wait_physics_frames(5)
+	player.has_safe_shore = false
+	player.set_checkpoint(Transform3D(Basis.IDENTITY, Vector3(-3, 0, 0)))
+	assert_true(player.stamina.spend(player.stamina.max_value))
+	await wait_physics_frames(8)
+	assert_false(pool.overlaps_body(player))
+	assert_almost_eq(player.position.x, -3.0, 0.02)
+
+
+func test_leaving_the_higher_pool_keeps_the_swimmer_in_the_lower_pool() -> void:
+	var high: Area3D = _water(3.0)
+	var low: Area3D = _water(5.0)
+	low.position.y = -0.55
+	for x: float in [2.0, 4.0, 6.0]:
+		player.position.x = x
+		await wait_physics_frames(8)
+	assert_false(high.overlaps_body(player))
+	assert_true(low.overlaps_body(player))
+	assert_eq(player.current_water_area, low)
+	assert_true(player.is_swimming)
+
+
+func test_standing_clearance_follows_collision_exceptions() -> void:
+	player.state_machine.travel(player.current_state, States.CROUCHING)
+	var ceiling: StaticBody3D = _ceiling(1.6)
+	await wait_physics_frames(3)
+	assert_false(player.can_stand())
+	player.add_collision_exception_with(ceiling)
+	ceiling.add_collision_exception_with(player)
+	await wait_physics_frames(2)
+	assert_true(player.can_stand())
+	player.remove_collision_exception_with(ceiling)
+	ceiling.remove_collision_exception_with(player)
+	await wait_physics_frames(2)
+	assert_false(player.can_stand())
+
+
 func test_releasing_crouch_waits_for_headroom() -> void:
 	var sender = InputSender.new(Input)
 	sender.set_auto_flush_input(true)

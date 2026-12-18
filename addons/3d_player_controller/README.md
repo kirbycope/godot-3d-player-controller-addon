@@ -13,6 +13,14 @@ A feature-complete, modular 3D character controller built for **Godot 4.8+** usi
 ## Features
 
 ### 1. Locomotion Finite State Machine (`NodeStateMachine`)
+
+When two water volumes overlap, the highest box surface along `Player.up_direction` controls swimming.
+Call `enter_water(area)` and `exit_water(area)` for each volume. A swimmer crossing into a lower pool
+settles toward its surface until the floor stops them. Exhaustion returns the player to the last
+dry ground, even at `Vector3.ZERO`. Before the first dry landing, the checkpoint or spawn point is used.
+
+The clearance check for standing or coming out of a slide skips bodies registered with
+`player.add_collision_exception_with(body)`. Removing the exception restores the clearance check for that body.
 Organized state machine architecture separating primary lower-body locomotion states from upper-body actions:
 - **Standing / Walking / Running**: Smooth acceleration, deceleration, and camera-relative motion.
 - **Sprinting**: High-speed locomotion linked to stamina consumption.
@@ -231,6 +239,12 @@ its readout is missing. `BossBar` and `AmmoReadout` show and hide their own laye
 - **WeatherFX interop (optional)**: When the `weather_fx` addon is present, precipitation is read via a soft lookup (`Player.get_precipitation_strength()`); the addon remains fully functional without it. The player scene root belongs to the `Player` group so interoperating addons can find it with an O(1) group lookup.
 
 ### 6d. Checkpoints, Death & Saving (`Checkpoint`, `KillZone`, `DeathScreen`, `SaveGame`)
+
+A Player placed in a scene can change names or paths between levels. Same-level saves still use
+the scene path for that Player. Across levels, `SaveGame` matches local players by `input_device`,
+so keep each split-screen player's pad assignment stable. A version 2 save with one older
+scene-placed Player can still supply single-player progress. If the game cannot match every saved
+player on a level change, `load_game()` returns `false` and emits `load_failed` before applying any state.
 - **Death flow**: zero health drops the Player into the ragdoll (`Player._on_health_died`), the `DeathScreen` under the Player (`scenes/ui/death_screen.tscn`, wired to `Health.died` and `Player.respawned` in `player.tscn`; `title` and `subtitle` are exports) darkens the screen and counts the `RespawnTimer` down, and `Player.respawn()` brings them back at `Player.respawn_transform` with full health and emits `respawned`. `respawn_transform` starts as the spawn point; the pause menu's Unstuck goes there too.
 - **`Checkpoint`** (`scenes/prop/checkpoint.tscn`): an `Area3D` with a beacon. A Player walking through takes it as their respawn point (`Player.set_checkpoint`, `checkpoint_changed`), is healed when `heals` is on, and `activated(player)` fires; `respawn_point` is where they come back (the area itself when empty), `one_shot` fires once per Player. Only the Player's own peer answers, so nothing replicates.
 - **`KillZone`** (`scenes/prop/kill_zone.tscn`): the bottom of the world. A Player that falls in dies through the ordinary flow and comes back at their checkpoint (straight to the health, so a roll's invulnerability frames do not save anyone); with `lethal` off they are only put back there. Anything else with a `Health` (an enemy, a companion) is killed on its own authority. A Player riding or flying through is left alone. It checks the body is really inside its box before acting, because the physics step reports a shape that was switched back on where it last was (the ragdoll ending on a respawn) a step late.
@@ -298,6 +312,10 @@ than the tree parameter.
 - **`TalkingNpc`** (`scenes/npc/talking_npc.tscn`): somebody to talk to. Being the camera's chosen target is also when they notice you: `notice(player)` turns the body on the spot to face you, yaw only (`faces_talker`), and points a `HeadLookAtModifier3D` on the mannequin at your head (`head_tracks_player`), so which of a crowd is about to be talked to is plain. Action reads `prompt_label` (Talk) and `talk(player)` emits `talked_to`, holds the Player still (`pauses_talker`) and keeps `talker` until the game calls `end_talk()`, which emits `conversation_ended` and offers the prompt again. The addon has no dialogue of its own: what is said, and how, is the game's (v3 uses Dialogic). In multiplayer `talk` and `end_talk` ask the server, which starts and ends the conversation on every peer, one talker at a time, so `talker` is the same everywhere and the NPC turns to a client as it does to the host; the talker's own peer is held still and gets `talked_to` and `conversation_ended`, since its dialogue runs there. Left with no `player` they stand where they are; given one they follow, as any `FollowerNpc` does.
 
 ### 12. Quests (`Quest`, `QuestLog`, `QuestScreen`)
+
+When a reward only partly fits, the quest completes and `QuestLog` saves the outstanding quantity.
+The Player scene retries delivery after `Inventory.items_changed` and on load. No extra interaction
+is required. A custom Player scene should keep the deferred connection to `QuestLog._claim_rewards`.
 - **`Quest`** (a Resource): an `id`, `title`, `description`, `objectives` (`QuestObjective`: `id`, `description`, `required`) and `rewards` (items by count).
 - **`QuestLog`** (a `Node` under the Player as `Player.quest_log`): `start(quest)`, `progress(objective_id, amount)` from wherever the game notices something (a felled tree, a landed fish), `get_status`, `is_active`, `is_complete`, `is_objective_done`, `get_count`, `track(quest)`. A quest whose every objective is met completes, pays its rewards into the inventory and emits `quest_completed`; the tracked quest (the latest started, or whatever `track` picked) shows on the `QuestTracker` (`scenes/ui/quest_tracker.tscn`, a layer of its own under the Player, top right, so it is drawn whether or not the on-screen controls are) with its objectives ticked as they go. It saves with the Player.
 - **`QuestScreen`** (`scenes/ui/quest_screen.tscn`): the Quests page from the pause menu (the `Quests` button, `Pause.quests_screen_scene`), every quest the log knows with its description and objectives, and Track for an active one.

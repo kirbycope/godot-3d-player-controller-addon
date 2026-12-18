@@ -2626,6 +2626,7 @@ replication_config = SubResource("SceneReplicationConfig_player")
 [connection signal="equipment_changed" from="Hud/Inventory" to="PlayerNoise" method="_follow_equipment"]
 [connection signal="equipment_changed" from="Hud/Inventory" to="StealthLook" method="_on_equipment_changed"]
 [connection signal="equipment_changed" from="Hud/Inventory" to="NodeStateMachine/Standing" method="_on_grounded_locomotion_changed"]
+[connection signal="items_changed" from="Hud/Inventory" to="QuestLog" method="_claim_rewards" flags=1]
 [connection signal="ability_activated" from="Hud/Abilities" to="." method="_on_abilities_ability_activated"]
 [connection signal="cast_interrupted" from="Hud/Abilities" to="." method="_on_abilities_cast_interrupted"]
 [connection signal="cast_started" from="Hud/Abilities" to="." method="_on_abilities_cast_started"]

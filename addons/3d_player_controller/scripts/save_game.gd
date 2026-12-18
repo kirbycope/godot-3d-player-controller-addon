@@ -254,7 +254,12 @@ func load_game() -> bool:
 	var scene: Node = get_tree().current_scene
 	if str(data.get("scene_path", "")) != (scene.scene_file_path if scene else ""):
 		states = carried_states(states)
-	apply_states(states)
+		if states.is_empty():
+			load_failed.emit(current_path())
+			return false
+	if not apply_states(states):
+		load_failed.emit(current_path())
+		return false
 	loaded.emit(current_path())
 	return true
 
@@ -273,36 +278,58 @@ func collect_states() -> Dictionary:
 	var states: Dictionary = {}
 	var base: Node = get_parent() if get_parent() else self
 	for node: Node in get_tree().get_nodes_in_group(GROUP):
-		if not node.has_method("save_state") or not node.is_multiplayer_authority():
+		if not node.has_method("save_state") or not node.is_multiplayer_authority() or node.multiplayer != multiplayer:
 			continue
 		var key: String = PLAYER_KEY if node is Player and str(node.name).is_valid_int() else String(base.get_path_to(node))
 		states[key] = node.save_state()
 	return states
 
 
-## What of [param states] a Player carries into another level: its own state without [constant PLACE_KEYS].
+## Single player and a network peer each own one Player. Split-screen views have distinct pads.
+static func _player_key(device: int) -> String:
+	return PLAYER_KEY if device < 0 else PLAYER_KEY + "/" + str(device)
+
+
+## A new level can give a Player a different path. Keep the device identity and leave its place behind.
 static func carried_states(states: Dictionary) -> Dictionary:
-	if not states.get(PLAYER_KEY) is Dictionary:
-		return {}
-	var carried: Dictionary = (states[PLAYER_KEY] as Dictionary).duplicate()
-	for place: String in PLACE_KEYS:
-		carried.erase(place)
-	return {PLAYER_KEY: carried}
-
-
-## Hands each state to the Saveable at its path, if it is still there and this peer owns it; [constant PLAYER_KEY]
-## goes to this peer's spawned Player, whatever its peer id is this session.
-func apply_states(states: Dictionary) -> void:
-	var base: Node = get_parent() if get_parent() else self
-	var own_player: Node = null
-	for player: Node in get_tree().get_nodes_in_group(&"Player"):
-		if player.is_multiplayer_authority() and str(player.name).is_valid_int():
-			own_player = player
+	var result: Dictionary = {}
 	for path: String in states:
-		var node: Node = own_player if path == PLAYER_KEY else base.get_node_or_null(NodePath(path))
+		if not states[path] is Dictionary:
+			continue
+		var saved: Dictionary = states[path]
+		# Older version 2 saves have no device field on a scene-placed Player.
+		var legacy: bool = saved.has("respawn_transform") and saved.get("inventory") is InventorySave
+		if path != PLAYER_KEY and not saved.has("player_device") and not legacy:
+			continue
+		var key: String = _player_key(int(saved.get("player_device", -1)))
+		if result.has(key):
+			return {} # Ambiguous saves must never give one player another's inventory.
+		var carried: Dictionary = saved.duplicate()
+		for place: String in PLACE_KEYS:
+			carried.erase(place)
+		result[key] = carried
+	return result
+
+
+## Resolve every portable player key before applying any state. Missing level props are still optional.
+func apply_states(states: Dictionary) -> bool:
+	var base: Node = get_parent() if get_parent() else self
+	var players: Dictionary[String, Player] = {}
+	for player: Player in get_tree().get_nodes_in_group(&"Player"):
+		if player.multiplayer != multiplayer or not player.is_multiplayer_authority() or not player.is_in_group(GROUP):
+			continue
+		var key: String = _player_key(player.input_device)
+		if not players.has(key) or str(player.name).is_valid_int():
+			players[key] = player
+	for path: String in states:
+		if (path == PLAYER_KEY or path.begins_with(PLAYER_KEY + "/")) and not players.has(path):
+			return false
+	for path: String in states:
+		var node: Node = players[path] if players.has(path) else base.get_node_or_null(NodePath(path))
 		if node == null or not node.is_in_group(GROUP) or not node.has_method("load_state") or not node.is_multiplayer_authority():
 			continue
 		node.load_state(states[path])
+	return true
 
 
 ## Saves when [param checkpoint] is taken, if [member save_on_checkpoint] asks for it.

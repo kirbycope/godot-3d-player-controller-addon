@@ -14,6 +14,7 @@ enum Status { NOT_STARTED, ACTIVE, COMPLETE }
 @export var player: Player
 
 var tracked: Quest ## The quest on the HUD, if any.
+var _pending_rewards: Array[ItemSlot] = [] ## Only the quantities the inventory could not take.
 var _entries: Dictionary[StringName, Dictionary] = {} ## Quest id to {"quest": Quest, "status": Status, "objectives": {id: count}}.
 
 
@@ -130,7 +131,7 @@ func save_state() -> Dictionary:
 			"status": entry["status"],
 			"objectives": entry["objectives"].duplicate(),
 		}
-	return {"quests": quests, "tracked": String(tracked.get_id()) if tracked else ""}
+	return {"quests": quests, "tracked": String(tracked.get_id()) if tracked else "", "pending_rewards": _pending_rewards.duplicate()}
 
 
 ## Puts a [method save_state] back. A quest is found again by its resource path, or by a quest of the same id
@@ -155,6 +156,8 @@ func load_state(state: Dictionary) -> void:
 		_entries[StringName(id)] = {"quest": quest, "status": int(saved.get("status", Status.ACTIVE)), "objectives": counts}
 	var tracked_id: String = state.get("tracked", "")
 	track(_entries[StringName(tracked_id)]["quest"] if _entries.has(StringName(tracked_id)) else null)
+	_pending_rewards.assign(state.get("pending_rewards", []))
+	_claim_rewards()
 
 
 func _with_status(status: Status) -> Array[Quest]:
@@ -174,13 +177,27 @@ func _all_met(quest: Quest, entry: Dictionary) -> bool:
 
 func _complete(quest: Quest, entry: Dictionary) -> void:
 	entry["status"] = Status.COMPLETE
-	if player and player.inventory:
-		for item: Item in quest.rewards:
-			player.inventory.add_item(item, quest.rewards[item])
+	for item: Item in quest.rewards:
+		_pending_rewards.append(ItemSlot.make(item, quest.rewards[item]))
+	_claim_rewards()
 	quest_completed.emit(quest)
 	if tracked == quest:
 		var remaining: Array[Quest] = get_active()
 		track(remaining[0] if not remaining.is_empty() else null)
+
+
+## The inventory signal is deferred so adding a reward cannot retry it during the same insertion.
+func _claim_rewards() -> void:
+	if _pending_rewards.is_empty() or not is_instance_valid(player) or not is_instance_valid(player.inventory):
+		return
+	var rewards: Array[ItemSlot] = _pending_rewards
+	_pending_rewards = []
+	for reward: ItemSlot in rewards:
+		if reward == null or reward.item == null or reward.count <= 0:
+			continue
+		var left: int = player.inventory.add_item(reward.item, reward.count)
+		if left > 0:
+			_pending_rewards.append(ItemSlot.make(reward.item, left))
 
 
 func _refresh_tracker() -> void:

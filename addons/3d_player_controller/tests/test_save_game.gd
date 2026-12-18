@@ -349,6 +349,14 @@ func test_a_spawned_player_is_saved_under_a_key_its_next_session_can_find() -> v
 ## level put it.
 func test_a_save_from_another_level_brings_the_things_not_the_place() -> void:
 	player.name = "1" # spawned, as in a networked game
+	_check_level_change()
+
+
+func test_a_scene_placed_player_keeps_progress_across_levels() -> void:
+	_check_level_change("NewHero")
+
+
+func _check_level_change(new_name: String = "") -> void:
 	player.warp_to(Transform3D(Basis(), Vector3(8.0, 0.0, 8.0)))
 	player.health.health = 40.0
 	player.inventory.add_item(APPLE, 3)
@@ -358,6 +366,8 @@ func test_a_save_from_another_level_brings_the_things_not_the_place() -> void:
 	var file: FileAccess = FileAccess.open(TEST_PATH, FileAccess.WRITE)
 	file.store_string(JSON.stringify(JSON.from_native(data)))
 	file.close()
+	if not new_name.is_empty():
+		player.name = new_name
 	player.warp_to(Transform3D(Basis(), Vector3(-2.0, 0.0, 1.0)))
 	player.health.health = player.health.max_health
 	player.inventory.remove_item(APPLE, 3)
@@ -365,6 +375,38 @@ func test_a_save_from_another_level_brings_the_things_not_the_place() -> void:
 	assert_eq(player.health.health, 40.0, "The health comes along")
 	assert_eq(player.inventory.count_of(APPLE), 3, "and the inventory")
 	assert_almost_eq(player.global_position, Vector3(-2.0, 0.0, 1.0), Vector3.ONE * 0.01, "but the Player stays at this level's spawn")
+
+
+func test_split_screen_players_keep_separate_progress_when_their_paths_change() -> void:
+	player.input_device = 0
+	var other: Player = PLAYER_SCENE.instantiate()
+	other.name = "Second"
+	other.input_device = 1
+	root.add_child(other)
+	player.health.health = 30.0
+	other.health.health = 60.0
+	var carried: Dictionary = SaveGame.carried_states(saver.collect_states())
+	player.name = "FirstHero"
+	other.name = "SecondHero"
+	player.health.health = 100.0
+	other.health.health = 100.0
+	other.input_device = 2
+	assert_false(saver.apply_states(carried), "The second pad is missing")
+	assert_eq(player.health.health, 100.0, "No partial restore")
+	other.input_device = 1
+	assert_true(saver.apply_states(carried))
+	assert_eq(player.health.health, 30.0)
+	assert_eq(other.health.health, 60.0)
+
+
+func test_legacy_scene_player_carries_across_levels_without_other_saveables() -> void:
+	var legacy: Dictionary = player.save_state()
+	legacy.erase("player_device")
+	legacy["health"] = 35.0
+	var carried: Dictionary = SaveGame.carried_states({"OldHero": legacy, "Counter": {"count": 9}})
+	assert_eq(carried.size(), 1)
+	assert_true(saver.apply_states(carried))
+	assert_eq(player.health.health, 35.0)
 
 
 ## A friend joining a game brings their things with them: as a client's Player spawns, its own save loads without

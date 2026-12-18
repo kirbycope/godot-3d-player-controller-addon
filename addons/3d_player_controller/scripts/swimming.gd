@@ -29,6 +29,7 @@ const LEDGE_RAY_DEPTH: float = 0.3 ## While swimming the ledge ray scans this fa
 const SURFACE_EPSILON: float = 0.05 ## Depth (m) below which the player counts as being at the surface.
 
 var _vertical_swim_effort: float = 0.0 ## 0-1 stroke effort from active vertical dive input (drives the swim blend without stick input).
+var _last_water_area: Area3D
 
 var _ledge_ray_default_y: float = 0.0 ## Scene height of the ledge ray, restored when leaving the water.
 @onready var _underwater_overlay: CanvasLayer = player.get_node_or_null(^"Hud/UnderwaterOverlay") as CanvasLayer if player else null
@@ -56,8 +57,7 @@ func _physics_process(delta: float) -> void:
 
 	# Water exhaustion check - respawn at safe shore position
 	if player.is_exhausted and (player.is_swimming or player.current_state == state):
-		if player.last_safe_shore_position != Vector3.ZERO:
-			player.global_position = player.last_safe_shore_position
+		player.global_position = player.last_safe_shore_position if player.has_safe_shore else player.respawn_transform.origin
 		player.velocity = Vector3.ZERO
 		player.is_swimming = false
 		_reset_diving()
@@ -75,12 +75,20 @@ func _physics_process(delta: float) -> void:
 			_reset_diving()
 	else:
 		var current_position_along_up: float = player.up_direction.dot(player.global_position)
+		var shoulder_offset: float = _get_collision_height() * WATER_SURFACE_SNAP_RATIO
+		# A lower pool already surrounds the feet, so there will be no new entry signal.
+		# Settle to its surface once, stopping at the floor if it is too shallow to swim.
+		if _last_water_area != player.current_water_area:
+			_last_water_area = player.current_water_area
+			var drop: float = current_position_along_up + shoulder_offset - water_surface_along_up
+			if drop > SURFACE_EPSILON and not player.is_climbing_on:
+				player.move_and_collide(-player.up_direction * drop)
+				current_position_along_up = player.up_direction.dot(player.global_position)
 		# Leave the water once the surface drops below the player's mid-height
 		if water_surface_along_up <= current_position_along_up + (_get_collision_height() * 0.5):
 			player.is_swimming = false
 
 		# Diving [Vertical Swim Control]
-		var shoulder_offset: float = _get_collision_height() * WATER_SURFACE_SNAP_RATIO
 		var depth_below_surface: float = water_surface_along_up - (current_position_along_up + shoulder_offset)
 		var was_diving: bool = player.is_diving
 		player.is_diving = enable_diving and player.is_swimming and depth_below_surface > dive_entry_depth
@@ -188,6 +196,7 @@ func start() -> void:
 	var impact_speed: float = maxf(-player.velocity.dot(player.up_direction), player.last_fall_speed)
 	# Flag the player as "swimming"
 	player.is_swimming = true
+	_last_water_area = player.current_water_area
 	# Unconditionally snap player to floating level upon starting swim state
 	var up_direction: Vector3 = player.up_direction.normalized()
 	var water_surface_along_up: float = get_water_surface_along_up()
@@ -267,14 +276,16 @@ func get_contextual_controls(_input_type: int) -> Dictionary:
 
 ## Height of the water surface along up_direction, or NAN when the player is not in a box-shaped water area.
 func get_water_surface_along_up() -> float:
-	if not is_instance_valid(player.current_water_area):
+	return surface_along_up(player.current_water_area, player.up_direction)
+
+
+static func surface_along_up(area: Area3D, up: Vector3) -> float:
+	if not is_instance_valid(area) or not area.is_inside_tree():
 		return NAN
-	var collision_shape: CollisionShape3D = player.current_water_area.get_node_or_null(^"CollisionShape3D") as CollisionShape3D
+	var collision_shape: CollisionShape3D = area.get_node_or_null(^"CollisionShape3D") as CollisionShape3D
 	if collision_shape == null or not collision_shape.shape is BoxShape3D:
 		return NAN
-	var up_in_local: Vector3 = collision_shape.global_basis.inverse() * player.up_direction
+	# Project each transformed half-axis onto up, including the box's rotation and scale.
+	var up_in_local: Vector3 = collision_shape.global_basis.transposed() * up
 	var half_size: Vector3 = (collision_shape.shape as BoxShape3D).size * 0.5
-	var half_extent_along_up: float = absf(up_in_local.x) * half_size.x \
-			+ absf(up_in_local.y) * half_size.y \
-			+ absf(up_in_local.z) * half_size.z
-	return player.up_direction.dot(collision_shape.to_global(up_in_local.normalized() * half_extent_along_up))
+	return up.dot(collision_shape.global_position) + up_in_local.abs().dot(half_size)

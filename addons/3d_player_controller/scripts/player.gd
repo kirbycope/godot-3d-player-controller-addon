@@ -438,7 +438,11 @@ var _sprint_pressed_msec: int = -1 ## When Sprint last went down, for telling a 
 var is_sprinting: bool = false ## Is the Player currently sprinting?
 var is_standing: bool = false ## Is the Player currently standing?
 var is_typing_at_keyboard: bool = false ## Is the Player seated and typing? The AnimationTree advances the Sitting -> SittingToTyping -> SittingTyping chain off this, the way [member is_sitting] drives Sitting itself; it is the keyboard pose, unrelated to [member is_typing], which means a text field has focus.
-var last_safe_shore_position: Vector3 = Vector3.ZERO ## Last known grounded position on dry land.
+var has_safe_shore: bool = false
+var last_safe_shore_position: Vector3 = Vector3.ZERO: ## Last known grounded position on dry land, including the origin.
+	set(value):
+		last_safe_shore_position = value
+		has_safe_shore = true
 var is_stealthed: bool = false: ## Is the Player hidden by Stealth? Replicated, so puppets fade too (through [StealthLook]) and followers ignore them.
 	set(value):
 		is_stealthed = value
@@ -1336,7 +1340,7 @@ func update_movement_and_rotation(delta: float) -> void:
 					var effective_mass: float = (mass * rb.mass) / (mass + rb.mass)
 					rb.apply_impulse(push_dir * relative_velocity_proj * effective_mass * push_force, c.get_position() - rb.global_position)
 
-	if is_on_floor() and not is_swimming and not is_falling:
+	if is_on_floor() and not is_swimming and not is_falling and not is_instance_valid(current_water_area):
 		last_safe_shore_position = global_position
 
 
@@ -1377,7 +1381,9 @@ func enter_water(water_area: Area3D = null) -> void:
 	if is_instance_valid(water_area):
 		if not _water_areas.has(water_area):
 			_water_areas.append(water_area)
-		current_water_area = water_area
+		_reselect_water_area()
+		if current_water_area == null:
+			return
 	if not is_swimming and not is_riding and not is_ragdolling:
 		if state_machine:
 			state_machine.travel(current_state, NodeStateMachine.States.SWIMMING)
@@ -1389,9 +1395,6 @@ func exit_water(water_area: Area3D = null) -> void:
 		return
 	if water_area == null:
 		_water_areas.clear()
-	elif water_area != current_water_area:
-		_water_areas.erase(water_area)
-		return
 	else:
 		_water_areas.erase(water_area)
 	_reselect_water_area()
@@ -1399,13 +1402,18 @@ func exit_water(water_area: Area3D = null) -> void:
 
 func _reselect_water_area() -> void:
 	current_water_area = null
-	while not _water_areas.is_empty():
-		var candidate: Area3D = _water_areas.back()
-		if is_instance_valid(candidate) and candidate.is_inside_tree():
+	# A shallow overlap must not lower the surface. On a tie prefer the most recent entry.
+	var highest: float = -INF
+	for i: int in range(_water_areas.size() - 1, -1, -1):
+		var candidate: Area3D = _water_areas[i]
+		if not is_instance_valid(candidate) or not candidate.is_inside_tree():
+			_water_areas.remove_at(i)
+			continue
+		var surface: float = Swimming.surface_along_up(candidate, up_direction)
+		if not is_nan(surface) and surface > highest:
+			highest = surface
 			current_water_area = candidate
-			return
-		_water_areas.pop_back()
-	if is_swimming:
+	if current_water_area == null and is_swimming:
 		is_swimming = false
 		if state_machine:
 			state_machine.travel(NodeStateMachine.States.SWIMMING, NodeStateMachine.States.STANDING if is_on_floor() else NodeStateMachine.States.FALLING)
@@ -1675,7 +1683,11 @@ func has_capsule_clearance(height: float, at: Transform3D) -> bool:
 	query.shape = _standing_clearance_shape
 	query.transform = global_transform * at
 	query.collision_mask = collision_mask
-	query.exclude = [get_rid()]
+	var excluded: Array[RID] = [get_rid()]
+	for body: PhysicsBody3D in get_collision_exceptions():
+		if is_instance_valid(body):
+			excluded.append(body.get_rid())
+	query.exclude = excluded
 	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
 
@@ -2147,6 +2159,7 @@ func set_checkpoint(transform: Transform3D) -> void:
 ## What a [SaveGame] keeps of the Player: where they are and respawn, their pools, the whole inventory and the quests.
 func save_state() -> Dictionary:
 	var state: Dictionary = {
+		"player_device": input_device,
 		"transform": global_transform,
 		"facing": player_model.global_basis, # the body keeps its up; which way the model faces is the model's own
 		"camera_rotation": camera_mount.rotation,

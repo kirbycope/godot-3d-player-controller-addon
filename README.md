@@ -38,6 +38,18 @@ Install it from the [Asset Library](https://godotengine.org/asset-library/asset/
 your project's `addons/`. See the [addon's README](addons/3d_player_controller/README.md) for what it
 needs and how to use it.
 
+## Using the controller across levels
+
+`SaveGame.load_game()` restores health, inventory and quests for a Player placed in a scene or spawned at
+runtime. On a level change, the destination sets the spawn point. Keep each split-screen player's
+`input_device` consistent across levels. Quest rewards that exceed inventory capacity carry over in the
+save and arrive automatically as space opens.
+
+For overlapping pools, connect each area's entry and exit signals as described in the
+[scene setup guide](addons/3d_player_controller/README.md#2-scene-setup-requirements).
+The highest surface controls swimming. Exhaustion returns the player to the last dry shore, including
+the world origin. Crouch and slide clearance checks respect the Player's collision exceptions.
+
 ## Testing
 
 CI uses Godot 4.8 stable for both the test suite and the web export. Use the same engine for local testing.

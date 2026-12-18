@@ -78,6 +78,45 @@ func test_meeting_every_objective_completes_the_quest_and_pays() -> void:
 	assert_eq(quest_log.get_completed(), [quest])
 
 
+func test_unpaid_reward_survives_a_save_and_is_granted_only_once() -> void:
+	var bag: Inventory = player.inventory
+	var capacity: int = bag.room_for(APPLE)
+	assert_eq(bag.add_item(APPLE, capacity - 1), 0)
+	quest_log.start(DEMO_QUEST)
+	quest_log.progress(&"talk_guide")
+	quest_log.progress(&"swim")
+	assert_true(quest_log.is_complete(DEMO_QUEST))
+	assert_eq(bag.count_of(APPLE), capacity)
+	var saved: String = JSON.stringify(JSON.from_native(SaveGame.to_plain(player.save_state())))
+	quest_log.load_state({})
+	player.load_state(SaveGame.from_plain(JSON.to_native(JSON.parse_string(saved))))
+	await wait_process_frames(2)
+	assert_eq(bag.count_of(APPLE), capacity)
+	assert_eq(bag.remove_item(APPLE, 3), 3)
+	await wait_process_frames(2)
+	assert_eq(bag.count_of(APPLE), capacity - 2, "Only the outstanding apple arrives")
+	quest_log.load_state(quest_log.save_state())
+	bag.remove_item(APPLE, 1)
+	await wait_process_frames(2)
+	assert_eq(bag.count_of(APPLE), capacity - 3, "No second payout")
+
+
+func test_full_inventory_holds_the_entire_reward_until_space_opens() -> void:
+	var bag: Inventory = player.inventory
+	var capacity: int = bag.room_for(APPLE)
+	bag.add_item(APPLE, capacity)
+	quest_log.start(DEMO_QUEST)
+	quest_log.progress(&"talk_guide")
+	quest_log.progress(&"swim")
+	await wait_process_frames(2)
+	bag.remove_item(APPLE, 1)
+	await wait_process_frames(2)
+	assert_eq(bag.count_of(APPLE), capacity)
+	bag.remove_item(APPLE, 3)
+	await wait_process_frames(2)
+	assert_eq(bag.count_of(APPLE), capacity - 2)
+
+
 func test_the_tracker_falls_back_to_another_active_quest() -> void:
 	var first: Quest = _quest("first", ["a"])
 	var second: Quest = _quest("second", ["b"])
